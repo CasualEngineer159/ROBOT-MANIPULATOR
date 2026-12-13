@@ -1064,4 +1064,10 @@ class Planner {
 
 #define MINIMAL_STEP_RATE 120
 
+// Fractional-step fixed-point resolution for planner & Bresenham accumulator
+// 1 physical step = SUBSTEP_SCALE sub-steps (SUBSTEP_SHIFT=4 -> 1/16 step)
+#define SUBSTEP_SHIFT 4
+#define SUBSTEP_SCALE (1 << SUBSTEP_SHIFT)
+#define SUBSTEP_HALF  (SUBSTEP_SCALE >> 1)
+
 extern Planner planner;

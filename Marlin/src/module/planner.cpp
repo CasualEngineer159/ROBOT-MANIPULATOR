@@ -785,8 +785,8 @@ void Planner::calculate_trapezoid_for_block(block_t * const block, const_float_t
            final_rate = CEIL(block->nominal_rate * exit_factor); // (steps per second)
 
   // Limit minimal step rate (Otherwise the timer will overflow.)
-  NOLESS(initial_rate, uint32_t(MINIMAL_STEP_RATE));
-  NOLESS(final_rate, uint32_t(MINIMAL_STEP_RATE));
+  NOLESS(initial_rate, uint32_t(MINIMAL_STEP_RATE) << SUBSTEP_SHIFT);
+  NOLESS(final_rate, uint32_t(MINIMAL_STEP_RATE) << SUBSTEP_SHIFT);
 
   #if EITHER(S_CURVE_ACCELERATION, LIN_ADVANCE)
     // If we have some plateau time, the cruise rate will be the nominal rate
@@ -1934,7 +1934,7 @@ bool Planner::_populate_block(
       #endif // PREVENT_COLD_EXTRUSION
       #if ENABLED(PREVENT_LENGTHY_EXTRUDE)
         const float e_steps = ABS(de * e_factor[extruder]);
-        const float max_e_steps = settings.axis_steps_per_mm[E_AXIS_N(extruder)] * (EXTRUDE_MAXLENGTH);
+        const float max_e_steps = settings.axis_steps_per_mm[E_AXIS_N(extruder)] * SUBSTEP_SCALE * (EXTRUDE_MAXLENGTH);
         if (e_steps > max_e_steps) {
           #if ENABLED(MIXING_EXTRUDER)
             bool ignore_e = false;
@@ -2112,22 +2112,22 @@ bool Planner::_populate_block(
     steps_dist_mm.b      = (db - da) * mm_per_step[B_AXIS];
   #else
     XYZ_CODE(
-      steps_dist_mm.a = da * mm_per_step[A_AXIS],
-      steps_dist_mm.b = db * mm_per_step[B_AXIS],
-      steps_dist_mm.c = dc * mm_per_step[C_AXIS]
+      steps_dist_mm.a = da * mm_per_step[A_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+      steps_dist_mm.b = db * mm_per_step[B_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+      steps_dist_mm.c = dc * mm_per_step[C_AXIS] * (1.0f / float(SUBSTEP_SCALE))
     );
   #endif
 
   SECONDARY_AXIS_CODE(
-    steps_dist_mm.i = di * mm_per_step[I_AXIS],
-    steps_dist_mm.j = dj * mm_per_step[J_AXIS],
-    steps_dist_mm.k = dk * mm_per_step[K_AXIS],
-    steps_dist_mm.u = du * mm_per_step[U_AXIS],
-    steps_dist_mm.v = dv * mm_per_step[V_AXIS],
-    steps_dist_mm.w = dw * mm_per_step[W_AXIS]
+    steps_dist_mm.i = di * mm_per_step[I_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+    steps_dist_mm.j = dj * mm_per_step[J_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+    steps_dist_mm.k = dk * mm_per_step[K_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+    steps_dist_mm.u = du * mm_per_step[U_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+    steps_dist_mm.v = dv * mm_per_step[V_AXIS] * (1.0f / float(SUBSTEP_SCALE)),
+    steps_dist_mm.w = dw * mm_per_step[W_AXIS] * (1.0f / float(SUBSTEP_SCALE))
   );
 
-  TERN_(HAS_EXTRUDERS, steps_dist_mm.e = esteps_float * mm_per_step[E_AXIS_N(extruder)]);
+  TERN_(HAS_EXTRUDERS, steps_dist_mm.e = esteps_float * mm_per_step[E_AXIS_N(extruder)] * (1.0f / float(SUBSTEP_SCALE)));
 
   TERN_(LCD_SHOW_E_TOTAL, e_move_accumulator += steps_dist_mm.e);
 
@@ -3030,16 +3030,16 @@ bool Planner::buffer_segment(const abce_pos_t &abce
   // Calculate target position in absolute steps
   const abce_long_t target = {
      LOGICAL_AXIS_LIST(
-      int32_t(LROUND(abce.e * settings.axis_steps_per_mm[E_AXIS_N(extruder)])),
-      int32_t(LROUND(abce.a * settings.axis_steps_per_mm[A_AXIS])),
-      int32_t(LROUND(abce.b * settings.axis_steps_per_mm[B_AXIS])),
-      int32_t(LROUND(abce.c * settings.axis_steps_per_mm[C_AXIS])),
-      int32_t(LROUND(abce.i * settings.axis_steps_per_mm[I_AXIS])),
-      int32_t(LROUND(abce.j * settings.axis_steps_per_mm[J_AXIS])),
-      int32_t(LROUND(abce.k * settings.axis_steps_per_mm[K_AXIS])),
-      int32_t(LROUND(abce.u * settings.axis_steps_per_mm[U_AXIS])),
-      int32_t(LROUND(abce.v * settings.axis_steps_per_mm[V_AXIS])),
-      int32_t(LROUND(abce.w * settings.axis_steps_per_mm[W_AXIS]))
+      int32_t(LROUND(abce.e * settings.axis_steps_per_mm[E_AXIS_N(extruder)] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.a * settings.axis_steps_per_mm[A_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.b * settings.axis_steps_per_mm[B_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.c * settings.axis_steps_per_mm[C_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.i * settings.axis_steps_per_mm[I_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.j * settings.axis_steps_per_mm[J_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.k * settings.axis_steps_per_mm[K_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.u * settings.axis_steps_per_mm[U_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.v * settings.axis_steps_per_mm[V_AXIS] * SUBSTEP_SCALE)),
+      int32_t(LROUND(abce.w * settings.axis_steps_per_mm[W_AXIS] * SUBSTEP_SCALE))
     )
   };
 
@@ -3265,16 +3265,16 @@ void Planner::set_machine_position_mm(const abce_pos_t &abce) {
   TERN_(HAS_POSITION_FLOAT, position_float = abce);
   position.set(
     LOGICAL_AXIS_LIST(
-      LROUND(abce.e * settings.axis_steps_per_mm[E_AXIS_N(active_extruder)]),
-      LROUND(abce.a * settings.axis_steps_per_mm[A_AXIS]),
-      LROUND(abce.b * settings.axis_steps_per_mm[B_AXIS]),
-      LROUND(abce.c * settings.axis_steps_per_mm[C_AXIS]),
-      LROUND(abce.i * settings.axis_steps_per_mm[I_AXIS]),
-      LROUND(abce.j * settings.axis_steps_per_mm[J_AXIS]),
-      LROUND(abce.k * settings.axis_steps_per_mm[K_AXIS]),
-      LROUND(abce.u * settings.axis_steps_per_mm[U_AXIS]),
-      LROUND(abce.v * settings.axis_steps_per_mm[V_AXIS]),
-      LROUND(abce.w * settings.axis_steps_per_mm[W_AXIS])
+      LROUND(abce.e * settings.axis_steps_per_mm[E_AXIS_N(active_extruder)] * SUBSTEP_SCALE),
+      LROUND(abce.a * settings.axis_steps_per_mm[A_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.b * settings.axis_steps_per_mm[B_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.c * settings.axis_steps_per_mm[C_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.i * settings.axis_steps_per_mm[I_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.j * settings.axis_steps_per_mm[J_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.k * settings.axis_steps_per_mm[K_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.u * settings.axis_steps_per_mm[U_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.v * settings.axis_steps_per_mm[V_AXIS] * SUBSTEP_SCALE),
+      LROUND(abce.w * settings.axis_steps_per_mm[W_AXIS] * SUBSTEP_SCALE)
     )
   );
 
@@ -3317,7 +3317,7 @@ void Planner::set_position_mm(const xyze_pos_t &xyze, bool check_translation) {
     TERN_(DISTINCT_E_FACTORS, last_extruder = active_extruder);
 
     const float e_new = DIFF_TERN(FWRETRACT, e, fwretract.current_retract[active_extruder]);
-    position.e = LROUND(settings.axis_steps_per_mm[axis_index] * e_new);
+    position.e = LROUND(settings.axis_steps_per_mm[axis_index] * e_new * SUBSTEP_SCALE);
     TERN_(HAS_POSITION_FLOAT, position_float.e = e_new);
     TERN_(IS_KINEMATIC, TERN_(HAS_EXTRUDERS, position_cart.e = e));
 
@@ -3333,7 +3333,7 @@ void Planner::set_position_mm(const xyze_pos_t &xyze, bool check_translation) {
 void Planner::refresh_acceleration_rates() {
   uint32_t highest_rate = 1;
   LOOP_DISTINCT_AXES(i) {
-    max_acceleration_steps_per_s2[i] = settings.max_acceleration_mm_per_s2[i] * settings.axis_steps_per_mm[i];
+    max_acceleration_steps_per_s2[i] = settings.max_acceleration_mm_per_s2[i] * settings.axis_steps_per_mm[i] * SUBSTEP_SCALE;
     if (TERN1(DISTINCT_E_FACTORS, i < E_AXIS || i == E_AXIS_N(active_extruder)))
       NOLESS(highest_rate, max_acceleration_steps_per_s2[i]);
   }

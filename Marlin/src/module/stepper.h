@@ -603,6 +603,12 @@ class Stepper {
     // Current stepper motor directions (+1 or -1)
     static xyze_int8_t count_direction;
 
+    // Persistent signed sub-step remainder in [-SUBSTEP_HALF, SUBSTEP_HALF)
+    static xyze_int8_t substep_acc;
+
+    // True commanded block direction (+1 or -1) before IS delays physical dir changes
+    static xyze_int8_t substep_dir;
+
   public:
     // Initialize stepper hardware
     static void init();

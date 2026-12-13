@@ -270,6 +270,13 @@ int32_t Stepper::ticks_nominal = -1;
 xyz_long_t Stepper::endstops_trigsteps;
 xyze_long_t Stepper::count_position{0};
 xyze_int8_t Stepper::count_direction{0};
+xyze_int8_t Stepper::substep_acc{0};
+xyze_int8_t Stepper::substep_dir{0};
+
+FORCE_INLINE int32_t substep_to_phys(const int32_t sub) {
+  const int32_t s = sub + SUBSTEP_HALF;
+  return (s >= 0) ? (s / SUBSTEP_SCALE) : ((s - (SUBSTEP_SCALE - 1)) / SUBSTEP_SCALE);
+}
 
 #define MINDIR(A) (count_direction[_AXIS(A)] < 0)
 #define MAXDIR(A) (count_direction[_AXIS(A)] > 0)
@@ -1666,12 +1673,28 @@ void Stepper::pulse_phase_isr() {
     #define _APPLY_STEP(AXIS, INV, ALWAYS) AXIS ##_APPLY_STEP(INV, ALWAYS)
     #define _INVERT_STEP_PIN(AXIS) INVERT_## AXIS ##_STEP_PIN
 
-    // Determine if a pulse is needed using Bresenham
+    // Determine if a pulse is needed using fractional-step Bresenham accumulator
     #define PULSE_PREP(AXIS) do{ \
       delta_error[_AXIS(AXIS)] += advance_dividend[_AXIS(AXIS)]; \
-      step_needed[_AXIS(AXIS)] = (delta_error[_AXIS(AXIS)] >= 0); \
-      if (step_needed[_AXIS(AXIS)]) \
+      if (delta_error[_AXIS(AXIS)] >= 0) { \
         delta_error[_AXIS(AXIS)] -= advance_divisor; \
+        int8_t acc = substep_acc[_AXIS(AXIS)] + substep_dir[_AXIS(AXIS)]; \
+        if (acc >= SUBSTEP_HALF) { \
+          acc -= SUBSTEP_SCALE; \
+          step_needed[_AXIS(AXIS)] = true; \
+        } \
+        else if (acc < -SUBSTEP_HALF) { \
+          acc += SUBSTEP_SCALE; \
+          step_needed[_AXIS(AXIS)] = true; \
+        } \
+        else { \
+          step_needed[_AXIS(AXIS)] = false; \
+        } \
+        substep_acc[_AXIS(AXIS)] = acc; \
+      } \
+      else { \
+        step_needed[_AXIS(AXIS)] = false; \
+      } \
     }while(0)
 
     // With input shaping, direction changes can happen with almost only
@@ -1879,8 +1902,11 @@ void Stepper::pulse_phase_isr() {
         // record an echo if a step is needed in the primary bresenham
         const bool x_step = TERN0(INPUT_SHAPING_X, shaping_x.enabled && step_needed[X_AXIS]),
                    y_step = TERN0(INPUT_SHAPING_Y, shaping_y.enabled && step_needed[Y_AXIS]);
-        if (x_step || y_step)
+        if (x_step || y_step) {
+          TERN_(INPUT_SHAPING_X, if (x_step) shaping_x.last_block_end_pos += shaping_x.forward ? 1 : -1);
+          TERN_(INPUT_SHAPING_Y, if (y_step) shaping_y.last_block_end_pos += shaping_y.forward ? 1 : -1);
           ShapingQueue::enqueue(x_step, TERN0(INPUT_SHAPING_X, shaping_x.forward), y_step, TERN0(INPUT_SHAPING_Y, shaping_y.forward));
+        }
 
         // do the first part of the secondary bresenham
         #if ENABLED(INPUT_SHAPING_X)
@@ -2510,11 +2536,11 @@ uint32_t Stepper::block_phase_isr() {
       advance_dividend = (current_block->steps << 1).asLong();
       advance_divisor = step_event_count << 1;
 
+      LOOP_LOGICAL_AXES(i)
+        substep_dir[i] = TEST(current_block->direction_bits, i) ? -1 : 1;
+
       #if ENABLED(INPUT_SHAPING_X)
         if (shaping_x.enabled) {
-          const int64_t steps = TEST(current_block->direction_bits, X_AXIS) ? -int64_t(current_block->steps.x) : int64_t(current_block->steps.x);
-          shaping_x.last_block_end_pos += steps;
-
           // If there are any remaining echos unprocessed, then direction change must
           // be delayed and processed in PULSE_PREP_SHAPING. This will cause half a step
           // to be missed, which will need recovering and this can be done through shaping_x.remainder.
@@ -2526,8 +2552,6 @@ uint32_t Stepper::block_phase_isr() {
       // Y follows the same logic as X (but the comments aren't repeated)
       #if ENABLED(INPUT_SHAPING_Y)
         if (shaping_y.enabled) {
-          const int64_t steps = TEST(current_block->direction_bits, Y_AXIS) ? -int64_t(current_block->steps.y) : int64_t(current_block->steps.y);
-          shaping_y.last_block_end_pos += steps;
           shaping_y.forward = !TEST(current_block->direction_bits, Y_AXIS);
           if (!ShapingQueue::empty_y()) SET_BIT_TO(current_block->direction_bits, Y_AXIS, TEST(last_direction_bits, Y_AXIS));
         }
@@ -3095,19 +3119,23 @@ void Stepper::_set_position(const abce_long_t &spos) {
     TERN_(HAS_EXTRUDERS, count_position.e = spos.e);
   #else
     // default non-h-bot planning
-    count_position = spos;
+    LOOP_LOGICAL_AXES(i) {
+      const int32_t phys = substep_to_phys(spos[i]);
+      count_position[i] = phys;
+      substep_acc[i] = int8_t(spos[i] - (phys << SUBSTEP_SHIFT));
+    }
   #endif
 
   #if ENABLED(INPUT_SHAPING_X)
     if (shaping_x.enabled) {
       count_position.x += x_shaping_delta;
-      shaping_x.last_block_end_pos = spos.x;
+      shaping_x.last_block_end_pos = substep_to_phys(spos.x);
     }
   #endif
   #if ENABLED(INPUT_SHAPING_Y)
     if (shaping_y.enabled) {
       count_position.y += y_shaping_delta;
-      shaping_y.last_block_end_pos = spos.y;
+      shaping_y.last_block_end_pos = substep_to_phys(spos.y);
     }
   #endif
 }
@@ -3148,9 +3176,11 @@ void Stepper::set_axis_position(const AxisEnum a, const int32_t &v) {
     const bool was_enabled = suspend();
   #endif
 
-  count_position[a] = v;
-  TERN_(INPUT_SHAPING_X, if (a == X_AXIS) shaping_x.last_block_end_pos = v);
-  TERN_(INPUT_SHAPING_Y, if (a == Y_AXIS) shaping_y.last_block_end_pos = v);
+  const int32_t phys = substep_to_phys(v);
+  count_position[a] = phys;
+  substep_acc[a] = int8_t(v - (phys << SUBSTEP_SHIFT));
+  TERN_(INPUT_SHAPING_X, if (a == X_AXIS) shaping_x.last_block_end_pos = phys);
+  TERN_(INPUT_SHAPING_Y, if (a == Y_AXIS) shaping_y.last_block_end_pos = phys);
 
   #ifdef __AVR__
     // Reenable Stepper ISR
